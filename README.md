@@ -16,7 +16,7 @@ The patcher checks for updates when it opens. You can also click **Check for Upd
 
 - **Install LazBis** sets up a new copy.
 - **Update LazBis** installs a newer LazBis version.
-- **Review existing LazBis** checks an unrecorded copy. Recognized official 1.0 files can upgrade directly. Other managed-file differences block installation and stay in place.
+- **Review existing LazBis** checks a copy you installed by hand. Files from any official LazBis release upgrade directly. Files that differ from every official release are listed for review.
 - **Verify / repair LazBis** checks your installed copy and can restore missing files.
 
 MacroQuest can stay open. Before applying an update or moving an old script folder:
@@ -28,16 +28,16 @@ Review the summary, then confirm. Expand **File details** to see what will chang
 
 Once LazBis is installed, start it in MacroQuest with `/lua run lazbis`.
 
-## Switch from another LazBis copy
+## Files that need review
 
-If **Existing LazBis copy found** blocks installation, the patcher leaves that copy and its extra files in place.
+If some LazBis files differ from every official release, for example because you edited them or used another copy, the patcher lists them as **Review** and changes nothing until you choose.
 
-1. Stop the scripts using the commands above.
-2. Back up the entire old script folder and its data.
-3. Move `lua\lazbis` outside `lua`.
-4. Click **Check for Updates**, then install ThatSolo's LazBis.
+- **Back up and replace** saves those files to `lazbis-backups\<date and time>` in your MacroQuest folder, then installs ThatSolo's LazBis.
+- **Cancel** leaves everything as it is.
 
-The patcher does not move folders, merge fork files or migrate data. Moving the script folder alone does not isolate shared files such as `resources\lazbis.db` or `config\lazbis_lockouts.lua`. If database or settings compatibility is unknown, use a separate MacroQuest test copy with its own data.
+Your character data in `resources\lazbis.db` and `config` is never touched. If you were running a fork with its own database format, try it in a separate MacroQuest test copy first.
+
+If the check times out, open https://raw.githubusercontent.com/ThatSolo/lazbis/main/init.lua in your browser. If it doesn't load, a firewall, antivirus, VPN or network filter is blocking GitHub.
 
 ## Update the patcher
 

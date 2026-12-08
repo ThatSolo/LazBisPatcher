@@ -55,7 +55,7 @@ public partial class MainWindow : Window
         applicationNotes = patcherNotes = "";
         var path = MqDirTextBox.Text.Trim();
         VersionLine.Text = "Installed: unknown  |  Available: checking";
-        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(90));
         var patcherTask = CheckPatcherAsync(deadline.Token);
         try
         {
@@ -152,11 +152,16 @@ public partial class MainWindow : Window
             var prepared = await Task.Run(() => installer.PrepareAsync(feed, release, deadline.Token));
             var plan = prepared.Preview;
             var action = ApplicationAction();
-            if (plan.Official10Upgrade) action = "Update LazBis";
+            if (plan.Official10Upgrade || plan.OfficialUpgrade) action = "Update LazBis";
             if (action == "Install LazBis" && plan.Changes.Any(c => c.Action != "Add")) action = "Review existing LazBis";
             var review = new InstallReviewWindow(plan, action) { Owner = this };
             if (review.ShowDialog() != true) return;
-            await Task.Run(prepared.Apply);
+            if (review.ReplaceConflicts)
+            {
+                var saved = await Task.Run(prepared.ApplyReplacingConflicts);
+                if (saved is not null) Log($"Your previous files were saved to {saved}");
+            }
+            else await Task.Run(prepared.Apply);
             Log($"LazBis {release.Tag} verified and recorded.");
             completed = true;
         });
@@ -190,7 +195,7 @@ public partial class MainWindow : Window
 
     private static string Message(Exception e) => e switch
     {
-        OperationCanceledException => "The check or download timed out. Try again.",
+        OperationCanceledException => "The check or download took too long. Check your internet connection, VPN or firewall, then try again.",
         System.Net.Http.HttpRequestException => $"GitHub unavailable: {e.Message}",
         _ => e.Message
     };

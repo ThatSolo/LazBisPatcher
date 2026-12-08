@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
 
@@ -12,6 +13,9 @@ public sealed record InstallPreview(string Root, Release Release, InstallState? 
     public bool Official10Upgrade => Installed is null && Release.Version > new Version(1, 0, 0) &&
         Changes.All(c => c.Action != "Conflict") && Changes.Any(c => c.Action is "Add" or "Replace") &&
         Changes.Any(c => LazBisPackage.IsReviewed10(c.Path, c.Before));
+    // An unrecorded copy whose differing files are all recognized official LazBis files.
+    public bool OfficialUpgrade => Installed is null && Changes.All(c => c.Action != "Conflict") &&
+        Changes.Any(c => c.Action == "Replace");
 }
 internal sealed record BackupFile(string Path, byte[]? Before, string After);
 internal sealed record Backup(string Operation, string Root, BackupFile[] Files);
@@ -89,7 +93,8 @@ public sealed class LazBisInstaller
             await Files.StageAsync(feed, release, zip, token);
             using var stream = File.OpenRead(zip);
             var payload = LazBisPackage.Read(stream, release);
-            return new(this, Plan(release, payload), payload);
+            var official = await FindPublishedAsync(feed, Plan(release, payload, Empty), token);
+            return new(this, Plan(release, payload, official), payload, official);
         }
         finally
         {
@@ -98,7 +103,32 @@ public sealed class LazBisInstaller
         }
     }
 
-    private InstallPreview Plan(Release release, Dictionary<string, byte[]> payload)
+    private static readonly IReadOnlySet<string> Empty = new HashSet<string>();
+    private static string Key(string path, string hash) => path + ":" + hash;
+
+    // A differing file is safe to replace when its exact bytes were published in the official repository.
+    private async Task<IReadOnlySet<string>> FindPublishedAsync(IReleaseFeed feed, InstallPreview plan, CancellationToken token)
+    {
+        var found = new HashSet<string>(StringComparer.Ordinal);
+        var conflicts = plan.Changes.Where(c => c.Action == "Conflict" && c.Before is not null).ToArray();
+        if (conflicts.Length == 0) return found;
+        using var budget = CancellationTokenSource.CreateLinkedTokenSource(token);
+        budget.CancelAfter(TimeSpan.FromSeconds(30));
+        foreach (var change in conflicts)
+        {
+            try
+            {
+                var bytes = Files.Read(Path.Combine(Target, change.Path), 4194304);
+                if (Files.Hash(bytes) == change.Before && await feed.IsPublishedAsync(bytes, budget.Token))
+                    found.Add(Key(change.Path, change.Before!));
+            }
+            catch (OperationCanceledException) when (!token.IsCancellationRequested) { break; }
+            catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException) { }
+        }
+        return found;
+    }
+
+    private InstallPreview Plan(Release release, Dictionary<string, byte[]> payload, IReadOnlySet<string> official)
     {
         Files.Guard(Control);
         if (Directory.Exists(Control)) ValidateControl();
@@ -116,21 +146,38 @@ public sealed class LazBisInstaller
             var after = Files.Hash(entry.Value);
             var action = before == after ? "Keep" : before is null ? "Add" :
                 (state is not null ? state.Hashes.GetValueOrDefault(entry.Key) == before
-                    : LazBisPackage.IsReviewed10(entry.Key, before)) ? "Replace" : "Conflict";
+                    : LazBisPackage.IsReviewed10(entry.Key, before)) || official.Contains(Key(entry.Key, before))
+                    ? "Replace" : "Conflict";
             return new FileChange(entry.Key, before, after, action);
         }).ToArray();
         return new(Root, release, state, changes);
     }
 
-    internal void Apply(PreparedLazBis prepared, Action<string>? afterWrite = null)
+    internal string? Apply(PreparedLazBis prepared, bool replaceConflicts = false, Action<string>? afterWrite = null)
     {
         InitializeControl();
         using var lease = Files.Lock(Path.Combine(Control, "writer.lock"));
-        var plan = Plan(prepared.Preview.Release, prepared.Payload);
+        var plan = Plan(prepared.Preview.Release, prepared.Payload, prepared.Official);
         if (!plan.Changes.SequenceEqual(prepared.Preview.Changes) || plan.Installed?.Operation != prepared.Preview.Installed?.Operation)
             throw new InvalidDataException("The installation changed after review. Check again.");
-        if (plan.Changes.Any(c => c.Action == "Conflict"))
+        var conflicts = plan.Changes.Where(c => c.Action == "Conflict").ToArray();
+        if (conflicts.Length > 0 && !replaceConflicts)
             throw new InvalidDataException("Existing files differ from the known release. Back up or move the conflicting files and check again.");
+
+        // Keep a visible copy of every file the player may have edited before it is replaced.
+        string? savedTo = null;
+        if (conflicts.Length > 0)
+        {
+            savedTo = Path.Combine(Root, "lazbis-backups", DateTime.Now.ToString("yyyy-MM-dd_HHmmss", CultureInfo.InvariantCulture));
+            Files.Guard(savedTo);
+            if (Directory.Exists(savedTo)) throw new IOException("A backup from this second already exists. Try again.");
+            foreach (var change in conflicts)
+            {
+                var bytes = Files.Read(Path.Combine(Target, change.Path), 4194304);
+                if (Files.Hash(bytes) != change.Before) throw new InvalidDataException("A managed file changed after review.");
+                Files.Write(Path.Combine(savedTo, change.Path), bytes, replace: false);
+            }
+        }
 
         var backupFiles = plan.Changes.Where(c => c.Action != "Keep").Select(change =>
         {
@@ -171,6 +218,7 @@ public sealed class LazBisInstaller
             throw new IOException($"Update failed. Previous files restored. {failure.Message}", failure);
         }
         FinishCommitted();
+        return savedTo;
     }
 
     public string Recover()
@@ -266,8 +314,12 @@ public sealed class PreparedLazBis
     private readonly LazBisInstaller installer;
     public InstallPreview Preview { get; }
     internal Dictionary<string, byte[]> Payload { get; }
-    internal PreparedLazBis(LazBisInstaller installer, InstallPreview preview, Dictionary<string, byte[]> payload)
-        => (this.installer, Preview, Payload) = (installer, preview, payload);
+    internal IReadOnlySet<string> Official { get; }
+    internal PreparedLazBis(LazBisInstaller installer, InstallPreview preview, Dictionary<string, byte[]> payload,
+        IReadOnlySet<string> official)
+        => (this.installer, Preview, Payload, Official) = (installer, preview, payload, official);
     public void Apply() => installer.Apply(this);
-    internal void ApplyWithProbe(Action<string> afterWrite) => installer.Apply(this, afterWrite);
+    // Saves differing files to <MacroQuest>\lazbis-backups\<time> first. Returns that folder, or null if nothing was saved.
+    public string? ApplyReplacingConflicts() => installer.Apply(this, replaceConflicts: true);
+    internal void ApplyWithProbe(Action<string> afterWrite) => installer.Apply(this, afterWrite: afterWrite);
 }

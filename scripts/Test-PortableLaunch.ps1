@@ -1,6 +1,6 @@
 param(
-    [string]$Executable = (Join-Path $PSScriptRoot '../out/release-0.1.5/LazBisPatcher.exe'),
-    [string]$Version = '0.1.5'
+    [string]$Executable = (Join-Path $PSScriptRoot '../out/release-0.1.6/LazBisPatcher.exe'),
+    [string]$Version = '0.1.6'
 )
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes

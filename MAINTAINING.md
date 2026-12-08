@@ -21,7 +21,7 @@ Only a newer version offers an update. A push with the same version does not rep
 
 The matching version entry in the existing `CHANGELOG` is optional update text. The app reads at most 64 KiB, allows five seconds for that optional read, and verifies the bytes against the checked commit's Git blob identity. Missing, unverified or unmatched notes use generic text and do not block a valid update. `CHANGELOG` stays outside the 13 managed install paths. ThatSolo does not need to edit it to release a version.
 
-For an unrecorded copy, each managed file is assessed by bytes: keep a target match, add a missing file, and allow replacement of a reviewed official 1.0 SHA-256 match. Other differences are conflicts. The folder name and Lua-reported version do not grant file ownership. Recorded installations continue to use their saved hashes and pinned repair source. A verified install record is written only after successful apply.
+For an unrecorded copy, each managed file is assessed by bytes: keep a target match, add a missing file, and allow replacement of a reviewed official 1.0 SHA-256 match or of any blob published in `ThatSolo/lazbis`. Other differences are conflicts, which the player can back up and replace. The folder name and Lua-reported version do not grant file ownership. Recorded installations continue to use their saved hashes and pinned repair source. A verified install record is written only after successful apply.
 
 Patcher self-updates still use GitHub Releases. Keep the compiled production repository as `ThatSolo/LazBisPatcher`. HTTPS, Git object identities and asset hashes bind downloads to the selected GitHub response; they do not independently authenticate its publisher. Control of the two publisher repositories controls these feeds.
 
@@ -110,7 +110,7 @@ Patcher downloads write `download.json` under the updater lock before creating `
 
 An older journal-less candidate without that ownership record is preserved. Close all patcher copies and back up the entire `.lazbis-self-update` folder. If `pending.json`, `previous.exe`, `ready.json` or `restore.exe` exists, keep all files for maintainer review. Otherwise move only the unrecorded `candidate.exe` outside the control folder, then reopen and retry. Do not remove individual journals or ownership records to bypass a recovery warning.
 
-For an unverified fork switch, follow the [player instructions](README.md#switch-from-another-lazbis-copy). Back up the entire old script folder and its data before manually moving `lua\lazbis` outside `lua`. The patcher does not move, merge or migrate it. Moving scripts does not isolate `resources\lazbis.db` or `config\lazbis_lockouts.lua`; unknown compatibility calls for a separate MacroQuest test copy with its own data.
+For files that differ from every official release, see the [player instructions](README.md#files-that-need-review). **Back up and replace** copies each differing managed file to `<MacroQuest>\lazbis-backups\<timestamp>` before the normal journaled apply. A file counts as official when its Git blob exists in `ThatSolo/lazbis` (HEAD `/git/blobs/<sha>` returns 200). The patcher does not merge or migrate fork data. Moving scripts does not isolate `resources\lazbis.db` or `config\lazbis_lockouts.lua`; unknown compatibility calls for a separate MacroQuest test copy with its own data.
 
 If the app cannot start and the cached helper exists, close all patcher copies and run this from the app folder:
 

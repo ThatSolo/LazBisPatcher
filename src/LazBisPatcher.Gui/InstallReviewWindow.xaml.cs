@@ -5,6 +5,10 @@ namespace LazBisPatcher.Gui;
 
 public partial class InstallReviewWindow : Window
 {
+    // True when the player chose to back up and replace differing files.
+    public bool ReplaceConflicts { get; private set; }
+    private readonly bool replacing;
+
     public InstallReviewWindow(InstallPreview plan, string action)
     {
         InitializeComponent();
@@ -28,19 +32,18 @@ public partial class InstallReviewWindow : Window
                 (_, 0) => $"LazBis {plan.Release.Tag} will add {FileCount(added)}.",
                 _ => $"LazBis {plan.Release.Tag} will add {FileCount(added)} and replace {FileCount(replaced)}."
             };
-            if (plan.Official10Upgrade) Summary.Text = "Official 1.0 files recognized. " + Summary.Text;
+            if (plan.Official10Upgrade || plan.OfficialUpgrade) Summary.Text = "Official LazBis files recognized. " + Summary.Text;
             Guidance.Text = added + replaced == 0 ? "No LazBis files need to change." : stop;
         }
         else
         {
-            Summary.Text = conflicts.Length == 1
-                ? "One file needs review. Your files are unchanged."
-                : $"{conflicts.Length} files need review. Your files are unchanged.";
-            Guidance.Text = unverifiedConflict
-                ? stop + "\n\nTo switch to ThatSolo's version, back up the entire old script folder and its data, then move lua\\lazbis outside lua. Click Check for Updates and install again.\n\nMoving the script folder does not isolate resources\\lazbis.db or config\\lazbis_lockouts.lua. If compatibility is unknown, use a separate MacroQuest test copy with its own data."
-                : stop + "\n\nBack up and review the listed local changes before trying again.";
-            ConfirmButton.Visibility = Visibility.Collapsed;
-            DismissButton.Content = "Close";
+            replacing = true;
+            Summary.Text = (conflicts.Length == 1 ? "One file differs" : $"{conflicts.Length} files differ") +
+                " from any official LazBis release. It may contain your own edits or come from another copy. Nothing has changed yet.";
+            Guidance.Text = stop + "\n\nBack up and replace saves the files marked Review to lazbis-backups in your MacroQuest folder, then installs ThatSolo's LazBis " +
+                plan.Release.Tag + ". Your character data in resources\\lazbis.db and config is not touched." +
+                (unverifiedConflict ? "\n\nIf this copy is a fork with its own database format, use a separate MacroQuest test copy instead." : "");
+            ConfirmButton.Content = "Back up and replace";
             Details.IsExpanded = true;
         }
 
@@ -51,5 +54,9 @@ public partial class InstallReviewWindow : Window
 
     private static string FileCount(int count) => count == 1 ? "1 file" : $"{count} files";
 
-    private void Confirm_Click(object sender, RoutedEventArgs e) => DialogResult = true;
+    private void Confirm_Click(object sender, RoutedEventArgs e)
+    {
+        ReplaceConflicts = replacing;
+        DialogResult = true;
+    }
 }

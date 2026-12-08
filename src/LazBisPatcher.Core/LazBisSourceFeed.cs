@@ -218,6 +218,10 @@ internal sealed class LazBisSourceFeed(GitHubFeed github)
         }
     }
 
+    // Any blob ever pushed to the official repository counts as a published LazBis file.
+    public Task<bool> IsPublishedAsync(byte[] bytes, CancellationToken token) =>
+        github.ProbeAsync(new(Repository + "/git/blobs/" + LazBisSourceRules.GitBlobHash(bytes)), token);
+
     public async Task DownloadAsync(Release release, Stream destination, CancellationToken token)
     {
         var source = release.Source!;

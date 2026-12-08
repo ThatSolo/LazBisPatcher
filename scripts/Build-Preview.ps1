@@ -2,7 +2,7 @@ param(
     [string]$Output = (Join-Path $PSScriptRoot '../out'),
     [switch]$Fixture,
     [ValidatePattern('^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$')]
-    [string[]]$Version = @('0.1.5')
+    [string[]]$Version = @('0.1.6')
 )
 $ErrorActionPreference = 'Stop'
 $Output = [IO.Path]::GetFullPath($Output)

@@ -1,6 +1,7 @@
 using System.IO.Compression;
 using System.Net;
 using System.Net.Http.Headers;
+using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text.Json;
 
@@ -13,6 +14,8 @@ public interface IReleaseFeed
 {
     Task<Release> CheckAsync(Product product, CancellationToken token);
     Task DownloadAsync(Release release, Stream destination, CancellationToken token);
+    // True when these exact bytes were ever published in the official LazBis repository.
+    Task<bool> IsPublishedAsync(byte[] bytes, CancellationToken token) => Task.FromResult(false);
 }
 
 public static class ReleaseRules
@@ -44,10 +47,53 @@ public static class ReleaseRules
 
 public sealed class GitHubFeed : IReleaseFeed
 {
-    private static readonly HttpClient Client = new(new HttpClientHandler { AllowAutoRedirect = false })
+    private static readonly HttpClient Client = new(new SocketsHttpHandler
     {
-        Timeout = TimeSpan.FromSeconds(30)
+        AllowAutoRedirect = false,
+        ConnectCallback = ConnectAsync
+    })
+    {
+        Timeout = TimeSpan.FromSeconds(45)
     };
+
+    // Try IPv4 first and give each address a short connect window. Without this, a network that
+    // advertises broken IPv6 can stall a request for ~20 seconds before falling back.
+    private static async ValueTask<Stream> ConnectAsync(SocketsHttpConnectionContext context, CancellationToken token)
+    {
+        var host = context.DnsEndPoint.Host;
+        IPAddress[] addresses;
+        try { addresses = await Dns.GetHostAddressesAsync(host, token); }
+        catch (SocketException e)
+        {
+            throw new HttpRequestException($"Could not look up {host}. Check your internet connection or DNS filter.", e);
+        }
+        var ordered = addresses.Where(a => a.AddressFamily == AddressFamily.InterNetwork)
+            .Concat(addresses.Where(a => a.AddressFamily == AddressFamily.InterNetworkV6)).ToArray();
+        Exception? last = null;
+        foreach (var address in ordered)
+        {
+            var socket = new Socket(address.AddressFamily, SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };
+            try
+            {
+                using var attempt = CancellationTokenSource.CreateLinkedTokenSource(token);
+                attempt.CancelAfter(TimeSpan.FromSeconds(6));
+                await socket.ConnectAsync(new IPEndPoint(address, context.DnsEndPoint.Port), attempt.Token);
+                return new NetworkStream(socket, ownsSocket: true);
+            }
+            catch (Exception e) when (e is SocketException || e is OperationCanceledException && !token.IsCancellationRequested)
+            {
+                socket.Dispose();
+                last = e;
+            }
+            catch
+            {
+                socket.Dispose();
+                throw;
+            }
+        }
+        throw new HttpRequestException($"Could not connect to {host}. A firewall, antivirus, VPN or network filter may be blocking it.", last);
+    }
+
     private readonly string patcherRepository;
     private readonly HttpClient client;
     public GitHubFeed(string patcherRepository) : this(patcherRepository, Client) { }
@@ -122,7 +168,12 @@ public sealed class GitHubFeed : IReleaseFeed
         request.Headers.UserAgent.ParseAdd("LazBisPatcher");
         request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue(asset ? "application/octet-stream" : "application/vnd.github+json"));
         if (url.Host == "api.github.com") request.Headers.TryAddWithoutValidation("X-GitHub-Api-Version", "2022-11-28");
-        var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token);
+        HttpResponseMessage response;
+        try { response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token); }
+        catch (OperationCanceledException e) when (!token.IsCancellationRequested)
+        {
+            throw new HttpRequestException($"{url.Host} did not respond in time. Check your connection, VPN or firewall and try again.", e);
+        }
         if (response.IsSuccessStatusCode || asset && (int)response.StatusCode is >= 300 and < 400) return response;
         var status = response.StatusCode;
         response.Dispose();
@@ -132,6 +183,24 @@ public sealed class GitHubFeed : IReleaseFeed
             HttpStatusCode.Forbidden or HttpStatusCode.TooManyRequests => "GitHub refused or rate-limited the check. Try again later.",
             _ => $"GitHub returned HTTP {(int)status}. Try checking again."
         });
+    }
+
+    public Task<bool> IsPublishedAsync(byte[] bytes, CancellationToken token) =>
+        new LazBisSourceFeed(this).IsPublishedAsync(bytes, token);
+
+    // HEAD-only probe: true for 200, false for anything else. Never throws for network trouble.
+    internal async Task<bool> ProbeAsync(Uri url, CancellationToken token)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Head, url);
+        request.Headers.UserAgent.ParseAdd("LazBisPatcher");
+        request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/vnd.github+json"));
+        request.Headers.TryAddWithoutValidation("X-GitHub-Api-Version", "2022-11-28");
+        try
+        {
+            using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token);
+            return response.StatusCode == HttpStatusCode.OK;
+        }
+        catch (Exception) when (!token.IsCancellationRequested) { return false; }
     }
 
     internal static async Task<byte[]> ReadAsync(HttpResponseMessage response, long maximum, CancellationToken token)

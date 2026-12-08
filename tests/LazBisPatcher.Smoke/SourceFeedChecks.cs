@@ -85,6 +85,17 @@ internal static class SourceFeedChecks
         var conflict = await installer.PrepareAsync(feed, selected, default);
         Require(conflict.Preview.Changes.Any(c => c.Path == "init.lua" && c.Action == "Conflict"), "source local-edit conflict");
         await Refuses(() => Task.Run(conflict.Apply), "Existing files differ");
+        var saved = await Task.Run(conflict.ApplyReplacingConflicts);
+        Require(saved is not null && File.ReadAllText(Path.Combine(saved, "init.lua")).EndsWith("-- player edit", StringComparison.Ordinal),
+            "back up and replace saves the edited file");
+        VerifyPayload(root, updated);
+        VerifySentinels(sentinels);
+        File.WriteAllBytes(Path.Combine(root, "lua", "lazbis", "init.lua"), original["init.lua"]);
+        var older = await installer.PrepareAsync(feed, selected, default);
+        Require(older.Preview.Changes.Any(c => c.Path == "init.lua" && c.Action == "Replace") &&
+            older.Preview.Changes.All(c => c.Action != "Conflict"), "an older official file is recognized");
+        await Task.Run(older.Apply);
+        VerifyPayload(root, updated);
         Console.WriteLine("PASS push without bump offers no update; repair stays on recorded commit and preserves local-edit conflicts");
 
         before = File.ReadAllBytes(statePath);
@@ -305,6 +316,13 @@ internal static class SourceFeedChecks
                     }
                     if (path[4] == CorruptPath) { bytes = bytes.ToArray(); bytes[0] ^= 1; }
                 }
+            }
+            else if (request.RequestUri.AbsolutePath.Contains("/git/blobs/", StringComparison.Ordinal))
+            {
+                var blob = request.RequestUri.AbsolutePath.Split('/')[^1];
+                bytes = [];
+                status = Commits.Values.Any(files => files.Values.Any(f => LazBisSourceRules.GitBlobHash(f) == blob))
+                    ? HttpStatusCode.OK : HttpStatusCode.NotFound;
             }
             else if (url == "https://api.github.com/repos/ThatSolo/lazbis/releases/assets/729732529")
             {
